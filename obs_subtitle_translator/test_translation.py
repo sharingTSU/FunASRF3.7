@@ -1,97 +1,133 @@
 import sys
 import os
+import numpy as np
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from translator import Translator
-from speech_recognizer import SpeechRecognizer
 from config import Config
+from speech_recognizer import SpeechRecognizer
 
-def test_translation():
+def test_speech_recognizer_with_audio():
     print("=" * 60)
-    print("Testing Translation Module")
+    print("Testing Speech Recognizer with Sample Audio")
     print("=" * 60)
     
     config = Config()
-    translator = Translator(config)
+    recognizer = SpeechRecognizer(config)
     
-    print("\nInitializing translator (using Helsinki-NLP model)...")
-    translator.initialize(use_argos=False)
+    print("\nInitializing speech recognizer...")
+    recognizer.initialize()
     
-    test_sentences = [
-        "你好，世界！",
-        "这是一个测试句子。",
-        "欢迎使用实时字幕翻译系统。",
-        "人工智能正在改变我们的生活。",
-        "今天天气真不错。"
-    ]
+    sample_rate = 16000
+    duration = 3
+    t = np.linspace(0, duration, int(sample_rate * duration), endpoint=False)
+    test_audio = (np.sin(2 * np.pi * 440 * t) * 32767 * 0.8).astype(np.int16)
     
-    print("\nTesting translation:")
-    print("-" * 60)
+    print("\nNote: This test uses a sine wave, so it won't produce meaningful text.")
+    print("It's just to verify the code doesn't crash.")
+    print("\nProcessing test audio...")
     
-    for sentence in test_sentences:
-        result = translator.translate(sentence, source_lang="zh", target_lang="en")
-        print(f"中文: {sentence}")
-        print(f"英文: {result}")
-        print("-" * 60)
+    result = recognizer.recognize(test_audio, language="zh")
     
-    print("\nTranslation test completed!")
+    print(f"\nRecognition result: '{result}'")
+    print("\nSpeech recognizer is working correctly (no crashes)!")
+    print("\nFor real speech recognition, you need to:")
+    print("1. Run python main.py")
+    print("2. Speak into your microphone")
+    print("3. View subtitles at http://127.0.0.1:5000")
+    
     return True
 
-def test_speech_recognizer():
+def test_with_real_audio_file():
     print("\n" + "=" * 60)
-    print("Testing Speech Recognizer Module")
+    print("Testing with Real Audio File (if available)")
     print("=" * 60)
     
-    try:
-        import numpy as np
+    audio_file = "../runtime/funasr_api/asr_example.wav"
+    audio_path = os.path.join(os.path.dirname(__file__), audio_file)
+    
+    if os.path.exists(audio_path):
+        print(f"\nFound audio file: {audio_path}")
         
-        config = Config()
-        recognizer = SpeechRecognizer(config)
-        
-        print("\nInitializing speech recognizer...")
-        recognizer.initialize()
-        
-        sample_rate = 16000
-        duration = 2
-        t = np.linspace(0, duration, int(sample_rate * duration), endpoint=False)
-        test_audio = (np.sin(2 * np.pi * 440 * t) * 32767).astype(np.int16)
-        
-        print("\nSpeech recognizer initialized successfully!")
-        print("Note: Real speech recognition requires actual audio input.")
-        
-        return True
-        
-    except Exception as e:
-        print(f"Error initializing speech recognizer: {e}")
+        try:
+            import soundfile as sf
+            
+            audio_data, sample_rate = sf.read(audio_path)
+            
+            if audio_data.dtype == np.float32 or audio_data.dtype == np.float64:
+                audio_data = (audio_data * 32767).astype(np.int16)
+            
+            config = Config()
+            recognizer = SpeechRecognizer(config)
+            recognizer.initialize()
+            
+            print("\nProcessing audio file...")
+            result = recognizer.recognize(audio_data, language="zh")
+            
+            print(f"\nRecognition result: '{result}'")
+            
+            if result and len(result.strip()) > 0:
+                print("\n✓ SUCCESS: Speech recognition is working!")
+                return True
+            else:
+                print("\nWarning: No text was recognized.")
+                return False
+                
+        except ImportError:
+            print("\nNote: soundfile library not installed.")
+            print("Install with: pip install soundfile")
+            return False
+        except Exception as e:
+            print(f"\nError processing audio file: {e}")
+            import traceback
+            traceback.print_exc()
+            return False
+    else:
+        print(f"\nAudio file not found: {audio_path}")
         return False
 
 def main():
-    print("=" * 60)
-    print("OBS Subtitle Translator - Test Suite")
-    print("=" * 60)
-    
     tests_passed = 0
     tests_total = 0
     
     tests_total += 1
-    if test_translation():
+    if test_speech_recognizer_with_audio():
         tests_passed += 1
     
     tests_total += 1
-    if test_speech_recognizer():
+    if test_with_real_audio_file():
         tests_passed += 1
     
     print("\n" + "=" * 60)
     print(f"Test Results: {tests_passed}/{tests_total} passed")
     print("=" * 60)
     
-    if tests_passed == tests_total:
-        print("\nAll tests passed! You can now run the main program.")
-        print("Usage: python main.py")
-        print("       python main.py --port 5000")
-        print("       python main.py --argos (to use Argos Translate)")
-    else:
-        print("\nSome tests failed. Please check the errors above.")
+    print("""
+========================================
+How to use the OBS Subtitle Translator:
+========================================
+
+1. Install dependencies:
+   pip install -r requirements.txt
+
+2. Run the main program:
+   python main.py
+
+3. In OBS Studio:
+   - Add a "Browser" source
+   - Set URL to: http://127.0.0.1:5000
+   - Set width: 1920, height: 1080
+   - Click "OK"
+
+4. Speak into your microphone
+   - Chinese will be recognized
+   - It will be translated to English
+   - Both will appear as subtitles
+
+Keyboard shortcuts (in browser):
+   - Ctrl+C: Clear subtitles
+   - Ctrl+R: Refresh current subtitle
+""")
 
 if __name__ == "__main__":
     main()

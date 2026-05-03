@@ -26,9 +26,8 @@ class SpeechRecognizer:
             
             self.model = AutoModel(
                 model=self.config.FUNASR_MODEL,
-                vad_model=self.config.FUNASR_VAD_MODEL,
-                punc_model=self.config.FUNASR_PUNC_MODEL,
-                spk_model=None,
+                vad_model="fsmn-vad",
+                vad_kwargs={"max_single_segment_time": 30000},
                 ncpu=4,
             )
             
@@ -38,6 +37,38 @@ class SpeechRecognizer:
         except Exception as e:
             logger.error(f"Failed to load FunASR model: {e}")
             raise
+            
+    def _extract_text(self, result_item) -> str:
+        if isinstance(result_item, dict):
+            if "text" in result_item:
+                return result_item["text"]
+            elif "pre_text" in result_item:
+                return result_item["pre_text"]
+            elif "value" in result_item:
+                return result_item["value"]
+            else:
+                for key in result_item:
+                    if isinstance(result_item[key], str) and len(result_item[key]) > 0:
+                        return result_item[key]
+        elif isinstance(result_item, str):
+            return result_item
+        return ""
+        
+    def _postprocess_text(self, text: str) -> str:
+        if not text:
+            return ""
+            
+        try:
+            from funasr.utils.postprocess_utils import rich_transcription_postprocess
+            return rich_transcription_postprocess(text)
+        except ImportError:
+            for tag in ["<|zh|>", "<|en|>", "<|yue|>", "<|ja|>", "<|ko|>", "<|nospeech|>"]:
+                text = text.replace(tag, "")
+            for tag in ["<|NEUTRAL|>", "<|HAPPY|>", "<|SAD|>", "<|ANGRY|>", "<|FEARFUL|>", "<|DISGUSTED|>", "<|SURPRISED|>"]:
+                text = text.replace(tag, "")
+            for tag in ["<|BGM|>", "<|Speech|>", "<|Applause|>", "<|Laughter|>"]:
+                text = text.replace(tag, "")
+            return text.strip()
             
     def recognize(self, audio_data: np.ndarray, language: str = "zh") -> str:
         if not self.is_initialized:
@@ -54,15 +85,20 @@ class SpeechRecognizer:
             
             result = self.model.generate(
                 input=audio_float,
-                cache={},
                 language=language,
                 use_itn=True,
                 batch_size_s=60,
+                merge_vad=True,
+                merge_length_s=15,
             )
+            
+            logger.info(f"Raw recognition result: {result}")
             
             text = ""
             if result and len(result) > 0:
-                text = result[0].get("text", "")
+                raw_text = self._extract_text(result[0])
+                text = self._postprocess_text(raw_text)
+                logger.info(f"Processed text: {text}")
                 
             if self.config.ENABLE_CACHE and cache_key:
                 self._add_to_cache(cache_key, text)
@@ -70,31 +106,26 @@ class SpeechRecognizer:
             return text
             
         except Exception as e:
-            logger.error(f"Recognition error: {e}")
+            logger.error(f"Recognition error: {e}", exc_info=True)
             return ""
             
     def recognize_streaming(self, audio_generator, language: str = "zh"):
         if not self.is_initialized:
             self.initialize()
             
-        chunk_size = [0, 10, 5]
-        chunk_stride = chunk_size[1] * 960
-        cache = {}
-        
         for audio_chunk in audio_generator:
             try:
                 audio_float = audio_chunk.astype(np.float32) / 32768.0
                 
                 result = self.model.generate(
                     input=audio_float,
-                    cache=cache,
-                    is_final=False,
-                    chunk_size=chunk_size,
                     language=language,
+                    use_itn=True,
                 )
                 
                 if result and len(result) > 0:
-                    text = result[0].get("text", "")
+                    raw_text = self._extract_text(result[0])
+                    text = self._postprocess_text(raw_text)
                     if text:
                         yield text
                         
