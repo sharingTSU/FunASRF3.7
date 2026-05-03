@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OBS 双语字幕</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background-color: transparent;
+            font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif;
+            overflow: hidden;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-end;
+            align-items: center;
+            padding-bottom: 40px;
+        }
+
+        .subtitle-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+            max-width: 90%;
+        }
+
+        .subtitle-line {
+            padding: 8px 24px;
+            border-radius: 8px;
+            text-align: center;
+            line-height: 1.4;
+            opacity: 0;
+            transform: translateY(20px);
+            transition: all 0.3s ease-out;
+            max-width: 100%;
+            word-wrap: break-word;
+            text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.8);
+        }
+
+        .subtitle-line.visible {
+            opacity: 1;
+            transform: translateY(0);
+        }
+
+        .subtitle-line.hiding {
+            opacity: 0;
+            transform: translateY(-20px);
+        }
+
+        .chinese-subtitle {
+            font-size: 32px;
+            font-weight: bold;
+            color: #ffffff;
+            background: linear-gradient(135deg, rgba(0, 0, 0, 0.85) 0%, rgba(30, 30, 30, 0.75) 100%);
+            border: 2px solid rgba(255, 255, 255, 0.2);
+            backdrop-filter: blur(10px);
+            animation: chineseSlideIn 0.4s ease-out forwards;
+        }
+
+        .chinese-subtitle.hiding {
+            animation: chineseSlideOut 0.3s ease-in forwards;
+        }
+
+        .english-subtitle {
+            font-size: 24px;
+            font-weight: 500;
+            color: #e0e0e0;
+            background: linear-gradient(135deg, rgba(0, 50, 100, 0.75) 0%, rgba(0, 30, 60, 0.65) 100%);
+            border: 2px solid rgba(100, 180, 255, 0.3);
+            backdrop-filter: blur(10px);
+            animation: englishSlideIn 0.4s ease-out 0.15s forwards;
+            opacity: 0;
+        }
+
+        .english-subtitle.visible {
+            opacity: 1;
+        }
+
+        .english-subtitle.hiding {
+            animation: englishSlideOut 0.3s ease-in forwards;
+        }
+
+        @keyframes chineseSlideIn {
+            0% {
+                opacity: 0;
+                transform: translateY(30px) scale(0.95);
+            }
+            60% {
+                transform: translateY(-5px) scale(1.02);
+            }
+            100% {
+                opacity: 1;
+                transform: translateY(0) scale(1);
+            }
+        }
+
+        @keyframes chineseSlideOut {
+            0% {
+                opacity: 1;
+                transform: translateY(0) scale(1);
+            }
+            100% {
+                opacity: 0;
+                transform: translateY(-30px) scale(0.95);
+            }
+        }
+
+        @keyframes englishSlideIn {
+            0% {
+                opacity: 0;
+                transform: translateX(-40px) scale(0.9);
+            }
+            60% {
+                transform: translateX(5px) scale(1.01);
+            }
+            100% {
+                opacity: 1;
+                transform: translateX(0) scale(1);
+            }
+        }
+
+        @keyframes englishSlideOut {
+            0% {
+                opacity: 1;
+                transform: translateX(0) scale(1);
+            }
+            100% {
+                opacity: 0;
+                transform: translateX(40px) scale(0.9);
+            }
+        }
+
+        .pulse {
+            animation: pulse 2s ease-in-out infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% {
+                box-shadow: 0 0 20px rgba(255, 255, 255, 0.1);
+            }
+            50% {
+                box-shadow: 0 0 40px rgba(255, 255, 255, 0.2);
+            }
+        }
+
+        .typing-effect {
+            overflow: hidden;
+            border-right: 3px solid rgba(255, 255, 255, 0.5);
+            white-space: nowrap;
+            animation: typing 1s steps(20) forwards, blink 0.5s step-end infinite;
+        }
+
+        @keyframes typing {
+            from { width: 0; }
+            to { width: 100%; }
+        }
+
+        @keyframes blink {
+            50% { border-color: transparent; }
+        }
+
+        .status-indicator {
+            position: fixed;
+            top: 10px;
+            right: 10px;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background-color: #4CAF50;
+            box-shadow: 0 0 10px #4CAF50;
+        }
+
+        .status-indicator.disconnected {
+            background-color: #f44336;
+            box-shadow: 0 0 10px #f44336;
+        }
+    </style>
+</head>
+<body>
+    <div class="status-indicator" id="statusIndicator"></div>
+    
+    <div class="subtitle-container">
+        <div class="subtitle-line chinese-subtitle" id="chineseSubtitle"></div>
+        <div class="subtitle-line english-subtitle" id="englishSubtitle"></div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+    <script>
+        let socket;
+        let currentSubtitle = null;
+        let hideTimeout = null;
+
+        function connect() {
+            const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            const host = window.location.host;
+            const url = `${protocol}//${host}`;
+
+            socket = io(url, {
+                transports: ['websocket', 'polling'],
+                reconnection: true,
+                reconnectionDelay: 1000,
+                reconnectionDelayMax: 5000
+            });
+
+            socket.on('connect', () => {
+                console.log('Connected to server');
+                document.getElementById('statusIndicator').classList.remove('disconnected');
+                socket.emit('request_current');
+            });
+
+            socket.on('disconnect', () => {
+                console.log('Disconnected from server');
+                document.getElementById('statusIndicator').classList.add('disconnected');
+            });
+
+            socket.on('subtitle_update', (data) => {
+                console.log('Received subtitle:', data);
+                if (data) {
+                    showSubtitle(data.chinese, data.english);
+                } else {
+                    hideSubtitles();
+                }
+            });
+
+            socket.on('connect_error', (error) => {
+                console.error('Connection error:', error);
+                document.getElementById('statusIndicator').classList.add('disconnected');
+            });
+        }
+
+        function showSubtitle(chinese, english) {
+            const chineseEl = document.getElementById('chineseSubtitle');
+            const englishEl = document.getElementById('englishSubtitle');
+
+            if (hideTimeout) {
+                clearTimeout(hideTimeout);
+                hideTimeout = null;
+            }
+
+            chineseEl.classList.remove('hiding');
+            englishEl.classList.remove('hiding');
+
+            chineseEl.textContent = chinese;
+            englishEl.textContent = english;
+
+            chineseEl.style.animation = 'none';
+            englishEl.style.animation = 'none';
+            chineseEl.offsetHeight;
+            englishEl.offsetHeight;
+
+            chineseEl.style.animation = 'chineseSlideIn 0.4s ease-out forwards';
+            englishEl.style.animation = 'englishSlideIn 0.4s ease-out 0.15s forwards';
+
+            chineseEl.classList.add('visible');
+            englishEl.classList.add('visible');
+
+            currentSubtitle = { chinese, english };
+
+            hideTimeout = setTimeout(() => {
+                hideSubtitles();
+            }, 5000);
+        }
+
+        function hideSubtitles() {
+            const chineseEl = document.getElementById('chineseSubtitle');
+            const englishEl = document.getElementById('englishSubtitle');
+
+            chineseEl.classList.add('hiding');
+            englishEl.classList.add('hiding');
+
+            setTimeout(() => {
+                chineseEl.classList.remove('visible', 'hiding');
+                englishEl.classList.remove('visible', 'hiding');
+                chineseEl.textContent = '';
+                englishEl.textContent = '';
+            }, 300);
+
+            currentSubtitle = null;
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            connect();
+
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'c' && (e.ctrlKey || e.metaKey)) {
+                    hideSubtitles();
+                }
+                if (e.key === 'r' && (e.ctrlKey || e.metaKey)) {
+                    if (socket) {
+                        socket.emit('request_current');
+                    }
+                }
+            });
+        });
+    </script>
+</body>
+</html>
